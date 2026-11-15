@@ -129,7 +129,7 @@ begin
 
   // Archives (TAR, ZIP TGZ etc.) may be reported as folders in TCustomShellTreeView.PopulateNode
   // Resulting in needlessly scanning large files
-  if (HasDirAttribute(NewShellFolder.PathName) = false) then
+  if (ValidFolder(NewShellFolder.PathName) = false) then
     NewNode.Delete // AFolder does not have Directory Attribute. Dont show in Treeview
   else
   begin
@@ -161,14 +161,13 @@ begin
     if not CanAdd then
       NewNode.Delete;
   end;
-
 end;
 
 // Do the check for children deferred. Only when scrolled in view.
 function TShellTreeView.CustomDrawItem(Node: TTreeNode; State: TCustomDrawState;
   Stage: TCustomDrawStage; var PaintImages: Boolean): Boolean;
 var
-  prc: Trect;
+  Prc: TRect;
   AFolder: TShellFolder;
 begin
   if not (otNonFolders in ObjectTypes) and // Performance optimization only for directories.
@@ -176,9 +175,9 @@ begin
      (Node.Data <> nil) and
      ((Node.StateIndex and sfsNeedsCheck) = sfsNeedsCheck) then
   begin
-    if (TreeView_GetItemRect(Handle, Node.ItemId, prc, false)) and
-       ((prc.Top + prc.Height) >= Self.Top) and
-       ((Prc.Bottom - Prc.Height) <= (Self.Top + Self.Height)) then // Only check items in view
+    if (TreeView_GetItemRect(Handle, Node.ItemId, Prc, false)) and
+       (Prc.Top >= 0) and
+       ((Prc.Bottom - Prc.Height) <= Self.Height) then // Only check items in view
     begin
       // Only do the check 1 time.
       Node.StateIndex := Node.StateIndex xor sfsNeedsCheck;
@@ -186,7 +185,7 @@ begin
       // Get Folder
       AFolder := TShellFolder(Node.Data);
 
-      // Has subfoldere?
+      // Has subfolders?
       Node.HasChildren := AFolder.SubFolders;
 
       // Dont care if the folder is shared, or has non folder subitems
@@ -384,7 +383,7 @@ end;
 procedure TShellTreeView.SetPath(APath: string);
 begin
   if (TPath.IsUNCPath(APath)) and
-     (ValidFolder(Path)) then
+     (ValidFolderName(Path)) then
     Root := APath
   else
   begin
@@ -392,7 +391,7 @@ begin
       (Root <> FPreferredRoot) then
     Root := FPreferredRoot;
   end;
-  if (ValidFolder(APath)) then
+  if (ValidFolderName(APath)) then
     inherited Path := APath;
 end;
 

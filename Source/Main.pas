@@ -426,6 +426,8 @@ type
     ETBarSeriesFnum: TBarSeries;
     ETBarSeriesIso: TBarSeries;
     BreadcrumbBar: TDirBreadcrumbBar;
+    FMapZoom: string;
+    FMapBounds: string;
     EdgeZoom: double;
     MinFileListWidth: integer;
     MenusEnabled: boolean;
@@ -442,6 +444,7 @@ type
     procedure SetCaption(AnItem: string = '');
     procedure AutoIncLine(const LineNum: integer; const Advance: boolean = true);
     procedure MarkLineModified(const LineNum: integer);
+    procedure SetupWSEditing(ARow: integer);
     procedure InstallAutoComp;
     procedure SetupWSAutoComp(ARow: integer);
     function ActiveAutoComp(ARow: integer): PAutoCompRec;
@@ -466,7 +469,6 @@ type
     procedure CMActivateWindow(var Message: TMessage); message CM_ActivateWindow;
     procedure CMMaximizeWindow(var Message: TMessage); message CM_MaximizeWindow;
     procedure WMEndSession(var Msg: TWMEndSession); message WM_ENDSESSION;
-    function TranslateTagName(xMeta, xName: string): string;
     procedure GetGroupNames(ARow: integer; var Group0: string; var Group1: string);
     function GetTagCmd: string;
 
@@ -825,12 +827,24 @@ procedure TFMain.EditFilterFilesKeyDown(Sender: TObject; var Key: Word;
   Shift: TShiftState);
 begin
   case Key of
-    VK_UP, VK_DOWN:
-      if (ssCtrl in Shift) then
-        SelectPrevNext(Key = VK_DOWN);
     VK_RETURN:
-      SelectPrevNext(true);
+      begin
+        SelectPrevNext(true);
+        Key := 0;
+      end;
   end;
+end;
+
+procedure TFMain.SetupWSEditing(ARow: integer);
+var
+  Opt: TGridOptions;
+begin
+  Opt := MetadataList.Options;
+  Exclude(Opt, goEditing);
+  if (GUIsettings.EditLine) and
+     (QuickTags[ARow].NoEdit = false) then
+    Include(Opt, goEditing);
+  MetadataList.Options := Opt;
 end;
 
 procedure TFMain.SetupWSAutoComp(ARow: integer);
@@ -1337,7 +1351,7 @@ procedure TFMain.EditMapFindKeyDown(Sender: TObject; var Key: Word; Shift: TShif
 begin
   if (Key = VK_Return) and
      (EditMapFind.Text <> '') then
-    EditMapFind.Text := MapGotoPlace(EdgeBrowser1, EditMapFind.Text, EditMapBounds.Text, '', InitialZoom_Out);
+    EditMapFind.Text := MapGotoPlace(EdgeBrowser1, EditMapFind.Text, FMapBounds, '', GUIsettings.DefGMapZoom);
 end;
 
 procedure TFMain.EditMapFindKeyPress(Sender: TObject; var Key: Char);
@@ -1515,11 +1529,12 @@ begin
       end
       else
       begin
-        Delete(KeyTx, 1, Pos(' ', KeyTx)); // -in case of Show HexID prefix
+        if MaShowHexID.Checked then
+          Delete(KeyTx, 1, Pos(' ', KeyTx)); // -in case of Show HexID prefix
         GetGroupNames(ARow, Group0, Group1);
 
         TxtColor := clWindowText;
-        if Pos(KeyTx + ' ', MarkedTagList) > 0 then
+        if Pos('-' + KeyTx + ' ', MarkedTagList) > 0 then
           TxtColor := $0000FF; // tag is marked
 
         if (TagInWorkSpace(Group0, Group1, KeyTx)) then
@@ -1686,22 +1701,25 @@ begin
   MemoQuick.Text := '';
   if (ARow - 1 > High(QuickTags)) then
     exit;
-
-  if SpeedBtnQuick.Down and
-     not(QuickTags[ARow - 1].NoEdit) then
+  if SpeedBtnQuick.Down then
   begin
-    SetupWSAutoComp(ARow - 1);
+    SetupWSEditing(ARow - 1);
 
-    if RightStr(TValueListEditor(Sender).Keys[ARow], 1) = #177 then
-      EditText := '+'
-    else
-      EditText := TValueListEditor(Sender).Cells[1, ARow];
-    if SpeedBtnLarge.Down then
-      MemoQuick.Text := EditText
-    else
-      EditQuick.Text := EditText;
+    if (QuickTags[ARow -1].NoEdit = false) then
+    begin
+      SetupWSAutoComp(ARow - 1);
 
-    StatusBar.Panels[2].Text := QuickTags[ARow - 1].Help;
+      if RightStr(TValueListEditor(Sender).Keys[ARow], 1) = #177 then
+        EditText := '+'
+      else
+        EditText := TValueListEditor(Sender).Cells[1, ARow];
+      if SpeedBtnLarge.Down then
+        MemoQuick.Text := EditText
+      else
+        EditQuick.Text := EditText;
+
+      StatusBar.Panels[2].Text := QuickTags[ARow - 1].Help;
+    end;
   end;
 end;
 
@@ -2198,39 +2216,6 @@ begin
   ShellList.SetFocus;
 end;
 
-function TFMain.TranslateTagName(xMeta, xName: string): string;
-var
-  Indx: integer; // xMeta~'-Exif:' or '-IFD0:' or ...
-  ETout: TStringList;
-begin
-  ETout := TStringList.Create;
-  try
-    if ET.Options.ETLangDef <> '' then
-    begin
-      ET.OpenExec('-X' + CRLF + '-l' + CRLF + xMeta + 'All', GetSelectedFile(ShellList.RelFileName), ETout);
-      Indx := ETout.Count;
-      while Indx > 1 do
-      begin
-        dec(Indx);
-        if pos('desc>' + xName + '</et:', ETout[Indx]) > 0 then
-          break;
-      end;
-      dec(Indx);
-      if Indx >= 0 then
-      begin
-        xName := ETout[Indx];
-        Indx := pos(':', xName);
-        Delete(xName, 1, Indx);
-        Indx := pos(' ', xName);
-        SetLength(xName, Indx - 1);
-      end;
-    end;
-    result := xName;
-  finally
-    ETout.Free;
-  end;
-end;
-
 procedure TFMain.GetGroupNames(ARow: integer; var Group0: string; var Group1: string);
 var
   GroupNr: integer;
@@ -2260,7 +2245,8 @@ begin
     Exit(QuickTags[Index -1].Command);
 
   result := MetadataList.Keys[Index];
-  Delete(result, 1, Pos(' ', result)); // -in case of Show HexID prefix
+  if MaShowHexID.Checked then
+    Delete(result, 1, Pos(' ', result)); // -in case of Show HexID prefix
 
   if LeftStr(result, 2) = '- ' then
     Delete(result, 1, 2);
@@ -2279,7 +2265,7 @@ begin
   else
     GroupName := Format('-%s:', [Group0]);
 
-  result := Format('%s%s', [GroupName, TranslateTagName(GroupName, result)]);
+  result := RemoveInvalidTags(Format('%s%s', [GroupName, TranslateTagName(GroupName, ShellList.RelFileName, result)]), true);
 end;
 
 procedure TFMain.RestoreGUI;
@@ -2467,28 +2453,20 @@ end;
 
 procedure TFMain.QuickPopUp_MarkTagClick(Sender: TObject);
 var
-  I, J: integer;
+  Index: integer;
   Tx: string;
 begin
-  with MetadataList do
-    Tx := Keys[Row];
-  I := pos(' ', Tx);
-  if I > 0 then
-    Delete(Tx, 1, I); // if Show HexID exist
-  if Length(Tx) > 0 then
-  begin
-    I := pos(Tx, MarkedTagList);
-    if I > 0 then
-    begin // tag allready marked: unmark it
-      J := I;
-      repeat
-        inc(J);
-      until MarkedTagList[J] = ' ';
-      Delete(MarkedTagList, I, J - I + 1);
-    end
-    else
-      MarkedTagList := MarkedTagList + Tx + ' '; // mark tag
-  end;
+  Tx := MetadataList.Keys[MetadataList.Row];
+  if MaShowHexID.Checked then
+    Delete(Tx, 1, Pos(' ', Tx)); // -in case of Show HexID prefix
+  if (Length(Tx) = 0) then
+    exit;
+
+  Index := Pos('-' + Tx + ' ', MarkedTagList);
+  if (Index > 0) then
+    Delete(MarkedTagList, Index, Length(Tx) + 2) // Unmark tag
+  else
+    MarkedTagList := MarkedTagList + '-' + Tx + ' '; // Mark tag
 end;
 
 procedure TFMain.QuickPopUp_UndoEditClick(Sender: TObject);
@@ -2659,7 +2637,7 @@ begin
   begin
     try
       ParseLatLon(GUIsettings.DefGMapHome, Lat, Lon);
-      OSMMapInit(EdgeBrowser1, Lat, Lon, OSMHome, InitialZoom_Out);
+      OSMMapInit(EdgeBrowser1, Lat, Lon, OSMHome, GUIsettings.DefGMapZoom);
     except
       on E:Exception do
         MessageDlgEx(E.Message, StrErrorPositioningHo, TMsgDlgType.mtWarning, [TMsgDlgBtn.mbOK]);
@@ -2714,18 +2692,18 @@ end;
 procedure TFMain.EdgeBrowser1WebMessageReceived(Sender: TCustomEdgeBrowser; Args: TWebMessageReceivedEventArgs);
 var
   Message: PChar;
-  Msg, Parm1, Parm2, Lat, Lon: string;
+  Msg, Parm1, Parm2, Parm3, Parm4: string;
 begin
   Args.ArgsInterface.Get_webMessageAsJson(Message);
-  ParseJsonMessage(Message, Msg, Parm1, Parm2);
+  ParseJsonMessage(Message, Msg, Parm1, Parm2, Parm3, Parm4);
 
   if (Msg = OSMGetBounds) then
   begin
-    EditMapBounds.Text := Parm1;
-
-    ParseLatLon(Parm2, Lat, Lon);
-    AdjustLatLon(Lat, Lon, Coord_Decimals);
-    EditMapFind.Text := Lat + ', ' + Lon;
+    FMapZoom := Parm1;
+    FMapBounds := Parm2;
+    EditMapBounds.Text := Format('%s (%s)', [FMapBounds, FMapZoom]);
+    AdjustLatLon(Parm3, Parm4, Coord_Decimals);
+    EditMapFind.Text := Parm3 + ', ' + Parm4;
 
     exit;
   end;
@@ -2748,7 +2726,7 @@ begin
 
   if (Msg = OSMGetLocation) then
   begin
-    MapGotoPlace(EdgeBrowser1, EditMapFind.Text, '', OSMGetLocation, InitialZoom_Out);
+    MapGotoPlace(EdgeBrowser1, EditMapFind.Text, '', OSMGetLocation, GUIsettings.DefGMapZoom);
 
     exit;
   end;
@@ -3537,12 +3515,6 @@ begin
           MaximizeState := false;
           Key := 0;
         end;
-      VK_UP, VK_DOWN:
-        if (ssCTRL in Shift) then
-        begin
-          SelectPrevNext(Key = VK_DOWN);
-          Key := 0;
-        end;
     end;
   end;
 
@@ -3558,6 +3530,14 @@ begin
   if (ssCTRL in Shift) then
   begin
     case Key of
+  // Select prev, next file
+      VK_UP, VK_DOWN:
+      begin
+        SelectPrevNext(Key = VK_DOWN);
+        Key := 0;
+      end;
+
+  // CTRL Key handlers for setting focus
       Ord('A'):
       begin
         ShellListKeyDown(Sender, Key, Shift);
@@ -3823,7 +3803,7 @@ begin
     ShellTree.Path := GUIsettings.InitialDir
   else
   begin
-    if HasDirAttribute(Param) then
+    if ValidFolder(Param) then
       ShellTree.Path := Param // directory only
     else
     begin // file specified
@@ -3887,7 +3867,7 @@ begin
 
   if (Filter <> '') then
   begin
-    if (AFolder.IsFolder) then
+    if (TSubShellFolder.GetIsFolder(AFolder)) then
       exit(false);
 
     result := ContainsText(FolderName, Filter);
@@ -3897,7 +3877,6 @@ begin
       // MatchesMask can throw on [ for example
     end;
 
-    //TODO Filter on details?
     if (result = false) then
     begin
       if (AFolder.DetailStrings.Count = 0) then
@@ -3915,21 +3894,26 @@ end;
 
 procedure TFMain.ShellListAddItem(Sender: TObject; AFolder: TShellFolder; var CanAdd: boolean);
 var
+  IsFolder: boolean;
   FolderName: string;
   FilterItem, Filter: string;
   FilterMatches: boolean;
   CopyFolder: TSubShellFolder;
 begin
-  CanAdd := TShellListView(Sender).Enabled and not FrmStyle.Showing and ValidFile(AFolder);
+  CanAdd := TShellListView(Sender).Enabled and
+            not FrmStyle.Showing and
+            ValidFile(AFolder, IsFolder);
+
+  CanAdd := CanAdd and
+            (GUIsettings.ShowFolders or (IsFolder = false));
 
   if (TShellListView(Sender).IncludeSubFolders) and
-     (TSubShellFolder.GetIsFolder(AFolder)) then
+     (IsFolder) then
   begin
     CanAdd := false;
     CopyFolder := TSubShellFolder.Create(AFolder.Parent, AFolder.RelativeID, AFolder.ShellFolder);
     CopyFolder.FRelativePath := TSubShellFolder.GetRelativeFileName(AFolder);
-
-    TShellListView(Sender).FoldersList.Add(CopyFolder);
+    TShellListView(Sender).AddSubFolder(CopyFolder, GUIsettings.ShowFolders);
     TShellListView(Sender).PopulateSubDirs(CopyFolder);
     exit;
   end;
@@ -3939,7 +3923,7 @@ begin
   if (GUIsettings.FileFilter <> StrShowAllFiles) then
   begin
     Filter := GUIsettings.FileFilter;
-    FilterMatches := TSubShellFolder.GetIsFolder(AFolder);
+    FilterMatches := IsFolder;
     while (FilterMatches = false) and (Filter <> '') do
     begin
       FilterItem := NextField(Filter, ';');
@@ -3965,6 +3949,13 @@ begin
   SpeedBtnQuickSave.Enabled := false;
 
   EnableMenuItems;
+
+  if (GUIsettings.EnableGMap) and
+     (ShellList.ViewStyle = vsReport) and
+     (GUIsettings.DetailsSel = Det_LocationId) and
+     (AdvPageMetadata.ActivePage = AdvTabOSMMap) and
+     (ShellList.SelectedFolder <> nil) then
+    ShowImagesOnMap(EdgeBrowser1, ShellList.Path, GetGpsCoordinates(GetSelectedFiles), GUIsettings.DefGMapZoom, false);
 
   if (ShellList.IncludeSubFolders) then
     ShellTree.SyncShellTreeFromShellList;
@@ -4211,9 +4202,6 @@ begin
     Ord('0'),
     VK_NUMPAD0:
       ShellList.SetIconSpacing(0, 0);
-    VK_UP,
-    VK_DOWN:
-      Key := 0; // Dont want focus rectangle drawn. See Key up
 {$IFDEF NOTYET}
     VK_DELETE:
       DeleteSelected;
@@ -4228,16 +4216,6 @@ procedure TFMain.ShellListKeyUp(Sender: TObject; var Key: Word; Shift: TShiftSta
 begin
   if ShellList.IsEditing then
     exit;
-
-  if (ssCtrl in Shift) then
-  begin
-    case Key of
-      VK_UP,
-      VK_DOWN:
-        SelectPrevNext(Key= VK_DOWN);
-    end;
-    exit;
-  end;
 
   case Key of
     VK_HOME,
@@ -4259,17 +4237,14 @@ var Value: TShellObjectTypes;
   begin
     result := ObjectTypes;
     if GUIsettings.CanShowHidden then
-      include(result, TShellObjectType.otHidden)
+      Include(result, TShellObjectType.otHidden)
     else
-      exclude(result, TShellObjectType.otHidden);
+      Exclude(result, TShellObjectType.otHidden);
   end;
 
 begin
   Value := AddHiddenIfAllowed(ShellList.ObjectTypes);
-  if (GUIsettings.ShowFolders) then
-    include(Value, TShellObjectType.otFolders)
-  else
-    exclude(Value, TShellObjectType.otFolders);
+  Include(Value, TShellObjectType.otFolders); // Allways need folders. Will be excluded in ShellListAddItem
   if (Value <> ShellList.ObjectTypes) then
     ShellList.ObjectTypes := Value;
 
@@ -4727,7 +4702,7 @@ procedure TFMain.ShowMetadata;
 var
   E, N: integer;
   CurrentGroup: integer;
-  ETcmd, Item, Value, Tx: string;
+  ETcmd, Item, Value, ETValue, Tx: string;
   ETResult: TStringList;
   NoChars:  TSysCharSet;
 {$IFDEF DEBUG_META}
@@ -4787,21 +4762,22 @@ begin
             Tx := QuickTags[E].Caption + '=' + THashSHA2.GetHashStringFromFile(ShellList.FilePath)
           else
           begin
+            ETValue := ETResult[E];
             Tx := QuickTags[E].Caption;
             if (EndsText('?', Tx)) then
             begin
               NoChars := ['-'];
               if (EndsText('??', Tx)) then    // '0', also means NO
                 Include(NoChars, '0');
-              if (Length(ETResult[E]) = 0) or // Because of -f this should never happen.
-                 ((Length(ETResult[E]) = 1) and
-                  (CharInSet(ETResult[E][1], NoChars))) then
+              if (Length(ETValue) = 0) or // Because of -f this should never happen.
+                 ((Length(ETValue) = 1) and
+                  (CharInSet(ETValue[1], NoChars))) then
                 Tx := Tx + '=' + StrNOAst
               else
                 Tx := Tx + '=' + StrYESAst;
             end
             else
-              Tx := QuickTags[E].Caption + '=' + ETResult[E];
+              Tx := Tx + '=' + ETValue;
           end;
           MetadataList.Strings[E] := Tx;
           if (QuickTags[E].NoEdit) then
@@ -5137,18 +5113,19 @@ end;
 procedure TFMain.SpeedBtn_MapHomeClick(Sender: TObject);
 begin
   System.SysUtils.DeleteFile(GetTrackTmp);
-  MapGotoPlace(EdgeBrowser1, GUIsettings.DefGMapHome, '', OSMHome, InitialZoom_Out);
+  MapGotoPlace(EdgeBrowser1, GUIsettings.DefGMapHome, '', OSMHome, GUIsettings.DefGMapZoom);
 end;
 
 procedure TFMain.SpeedBtn_MapSetHomeClick(Sender: TObject);
 begin
   GUIsettings.DefGMapHome := EditMapFind.Text;
+  GUIsettings.DefGMapZoom := FMapZoom;
 end;
 
 procedure TFMain.SpeedBtn_ShowOnMapClick(Sender: TObject);
 begin
   if ShellList.SelectedFolder <> nil then
-    ShowImagesOnMap(EdgeBrowser1, ShellList.Path, GetGpsCoordinates(GetSelectedFiles))
+    ShowImagesOnMap(EdgeBrowser1, ShellList.Path, GetGpsCoordinates(GetSelectedFiles), GUIsettings.DefGMapZoom, true)
   else
     ShowMessage(StrNoFilesSelected);
 end;

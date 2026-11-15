@@ -48,9 +48,10 @@ function UserAgent: string;
 // FileSystem
 function GetIShellFolder(IFolder: IShellFolder; PIDL: PItemIDList): IShellFolder;
 function GetPidlFromName(const Name: string): PItemIDList;
-function ValidFolder(ADir: string): boolean;
-function ValidFile(AFolder: TShellFolder): boolean;
-function HasDirAttribute(ADir: string): boolean;
+function ValidFolderName(ADir: string): boolean;
+function ValidFolder(ADir: string): boolean;  overload;
+function ValidFolder(AFolder: TShellFolder): boolean; overload;
+function ValidFile(AFolder: TShellFolder; var IsFolder: boolean): boolean;
 function GetINIPath(AllowCreate: boolean = false): string;
 function GetAppPath: string;
 function GetGeoPath: string;
@@ -171,6 +172,9 @@ procedure LoadResourceList(Resource: string; List: TStringList);
 // Process message Queue. (No need for Vcl.Forms)
 procedure ProcessMessages;
 
+// Translated Tags to Short
+function TranslateTagName(xMeta, xFile, xName: string): string;
+
 // Running elevated or admin?
 var
   FloatFormatSettings: TFormatSettings; // for StrToFloatDef -see Initialization
@@ -183,6 +187,7 @@ implementation
 uses
   Winapi.ShellAPI, Winapi.KnownFolders, System.Win.Registry, System.UITypes, System.Types, System.DateUtils,
   Vcl.Consts,
+  Xml.VerySimple, // XML parsing
   MainDef, ExifTool, ExifInfo, UnitLangResources, UFrmDiff,
   ExifToolsGui_AutoComplete;
 
@@ -328,8 +333,8 @@ begin
     IFolder.BindToObject(PIDL, nil, IID_IShellFolder, Pointer(Result));
 end;
 
-// Can we use ADir as Path for the ShellTree?
-function ValidFolder(ADir: string): boolean;
+// Can we use ADir as a valid Pathname for the ShellTree?
+function ValidFolderName(ADir: string): boolean;
 var
   AShell: IShellFolder;
   P: PWideChar;
@@ -344,7 +349,31 @@ begin
   CoTaskMemFree(PIDL);
 end;
 
-function ValidFile(AFolder: TShellFolder): boolean;
+// Is it a real folder? EG: No Archive.
+// Check via FileAttributes
+function ValidFolder(ADir: string): boolean;
+var
+  Attrs: DWORD;
+begin
+  Attrs := GetFileAttributes(PChar(ADir));
+  result := ((Attrs and FILE_ATTRIBUTE_DIRECTORY) <> 0);
+end;
+
+// Check via ShellFolder
+function ValidFolder(AFolder: TShellFolder): boolean;
+var
+  Flags: LongWord;
+  PIDL: PItemIDList;
+begin
+  PIDL := AFolder.RelativeID;
+  Flags := SFGAO_FILESYSTEM;
+  AFolder.ParentShellFolder.GetAttributesOf(1, PIDL, Flags);
+  result := (SFGAO_FILESYSTEM and Flags <> 0) and
+            (SFGAO_FOLDER and Flags <> 0) and
+            (SFGAO_COMPRESSED and Flags = 0);
+end;
+
+function ValidFile(AFolder: TShellFolder; var IsFolder: boolean): boolean;
 var
   Flags: LongWord;
   PIDL: PItemIDList;
@@ -353,14 +382,11 @@ begin
   Flags := SFGAO_FILESYSTEM;
   AFolder.ParentShellFolder.GetAttributesOf(1, PIDL, Flags);
   result := SFGAO_FILESYSTEM and Flags <> 0;
-end;
 
-function HasDirAttribute(ADir: string): boolean;
-var
-  Attrs: DWORD;
-begin
-  Attrs := GetFileAttributes(PChar(ADir));
-  result := ((Attrs and FILE_ATTRIBUTE_DIRECTORY) <> 0);
+  IsFolder := (SFGAO_FILESYSTEM and Flags <> 0) and
+              (SFGAO_FOLDER and Flags <> 0) and
+              (SFGAO_COMPRESSED and Flags = 0);
+
 end;
 
 function GetINIPath(AllowCreate: boolean = false): string;
@@ -1674,7 +1700,7 @@ begin
      (Pos('-', Tag) = 1) then
      Delete(result, 1, 1);
 
-  result := ReplaceAll(result, [' ', '<', '='], ['', '', '']);
+  result := ReplaceAll(result, [' ', '<', '=', '%'], ['', '', '', '']);
 
   if result <> Tag then
     MessageDlgEx(Format(StrInvalidCharsRemoved, [Tag]), '', TMsgDlgType.mtError, [TMsgDlgBtn.mbOK]);
@@ -2297,6 +2323,72 @@ begin
   begin
     TranslateMessage(pmMsg);
     DispatchMessage(pmMsg);
+  end;
+end;
+
+function FindSubNodeValue(ANode: TXmlNode; SubName: string): string;
+var
+  SubNode: TXmlNode;
+begin
+  Result := '';
+  SubNode := ANode.Find(SubName);
+  if (SubNode <> nil) then
+  begin
+    Result := SubNode.NodeValue;
+    if (Result = '') and
+       (SubNode.HasChildNodes) and
+       (SubNode.FirstChild.NodeType = TXmlNodeType.ntCData) then
+      Result := SubNode.FirstChild.NodeValue;
+  end;
+end;
+
+procedure LoadXmlFromString(const Xml: TXmlVerySimple; const AString: string);
+var
+  TmpStream: TStringStream;
+begin
+  TmpStream := TStringStream.Create(AString, TEncoding.UTF8); // utf-8 is default for TXmlVerySimple
+  try
+    TmpStream.Position := 0;
+    Xml.LoadFromStream(TmpStream);
+  finally
+    TmpStream.Free;
+  end;
+end;
+
+function TranslateTagName(xMeta, xFile, xName: string): string;
+var
+  ETouts, ETErrs: string;
+  Xml: TXmlVerySimple;
+  RDFDescNodes: TXmlNode;
+  RDFDescNode: TXmlNode;
+const
+  RDFDESC = 'rdf:Description';
+  RDF = 'rdf:RDF';
+begin
+  result := xName;
+  if (ET.Options.ETLangDef <> '') then
+  begin
+    ET.OpenExec('-X' + CRLF + '-l' + CRLF + xMeta + 'All', xFile, ETouts, ETErrs);
+    Xml := TXmlVerySimple.Create;
+    try
+      LoadXmlFromString(Xml, ETouts);
+      RDFDescNodes := Xml.ChildNodes.Find(RDF);
+      if (RDFDescNodes = nil) then
+        exit;
+      RDFDescNodes := RDFDescNodes.Find(RDFDESC);
+      if (RDFDescNodes = nil) then
+        exit;
+      for RDFDescNode in RDFDescNodes.ChildNodes do
+      begin
+        if (FindSubNodeValue(RDFDescNode, 'et:desc') <> xName) then
+          continue;
+        result := RDFDescNode.Name;
+        Delete(result, 1, Pos(':', result)); // Remove group 1 name
+        break;
+      end;
+    finally
+      Xml.Free;
+    end;
   end;
 end;
 

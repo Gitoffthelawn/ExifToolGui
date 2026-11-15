@@ -109,7 +109,8 @@ type
     EditLine: boolean;
     DblClickUpdTags: boolean;
     EnableGMap: boolean;
-    DefGMapHome: string[23];
+    DefGMapHome: string;
+    DefGMapZoom: string;
     GuiStyle: string;
     ETdirDefCmd: integer;
     ETdirMode: integer;
@@ -539,6 +540,9 @@ begin
      (not GUIini.ValueExists(TagList, MarkedTags)) then
     exit(0);
   MarkedTagList := ReplaceLastChar(GUIini.ReadString(TagList, MarkedTags, '<'), '<', ' ');
+  if (MarkedTagList <> ' ') and
+     (MarkedTagList[1] <> '-') then
+    MarkedTagList := ' ';
   result := Length(MarkedTagList);
 end;
 
@@ -904,6 +908,7 @@ begin
         DefGMapHome := ReadString(Ini_Settings, 'DefGMapHome', '46.55738,15.64608');
         if (pos('.', DefGMapHome) = 0) or (pos(',', DefGMapHome) = 0) then
           DefGMapHome := '46.55738,15.64608';
+        DefGMapZoom := ReadString(Ini_Settings, 'DefGMapZoom', '15');
         GuiStyle := ReadString(Ini_Settings, 'GUIStyle', 'Silver');
 
         DetailsSel := 0;  // Will be read in UnitColumnDefs
@@ -1135,6 +1140,7 @@ begin
 
           WriteBool(Ini_Settings, 'EnableGMap', EnableGMap);
           WriteString(Ini_Settings, 'DefGMapHome', DefGMapHome);
+          WriteString(Ini_Settings, 'DefGMapZoom', DefGMapZoom);
           WriteString(Ini_Settings, 'GUIStyle', GuiStyle);
 
           WriteBool(Ini_Settings, 'UseExitDetails', UseExitDetails);
@@ -1481,7 +1487,7 @@ end;
 procedure UpdateQuickTagsLists;
 var
   Tag: string;
-  Index: integer;
+  P, Index: integer;
 begin
   QuickGroupTagNames.Clear;
   QuickTagNames.Clear;
@@ -1491,7 +1497,8 @@ begin
       continue;
 
     Tag := Copy(QuickTags[Index].Command, 2);
-    if (Pos(':', Tag) > 0) then
+    P := Pos(':', Tag);
+    if (P > 0) then
       QuickGroupTagNames.Add(Tag)
     else
       QuickTagNames.Add(Tag);

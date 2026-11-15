@@ -1043,7 +1043,7 @@ object FMain: TFMain
           OnClick = SpeedBtn_ETclearClick
         end
         object SpbRecord: TSpeedButton
-          Left = 319
+          Left = 315
           Top = 50
           Width = 22
           Height = 22
@@ -1074,7 +1074,7 @@ object FMain: TFMain
         object EditETdirect: TLabeledEdit
           Left = 1
           Top = 50
-          Width = 312
+          Width = 308
           Height = 23
           Hint = 
             'Spaces in data require double quotes, double quotes in data requ' +
@@ -1348,6 +1348,7 @@ object FMain: TFMain
     Top = 0
     Width = 980
     Height = 25
+    UseSystemFont = False
     ActionManager = MainActionManager
     Caption = 'ActionMainMenuBar'
     Color = clMenuBar
@@ -1356,7 +1357,7 @@ object FMain: TFMain
     ColorMap.BtnSelectedFont = clBlack
     ColorMap.UnusedColor = clWhite
     Font.Charset = DEFAULT_CHARSET
-    Font.Color = clWindowText
+    Font.Color = clBlack
     Font.Height = -12
     Font.Name = 'Segoe UI'
     Font.Style = []
